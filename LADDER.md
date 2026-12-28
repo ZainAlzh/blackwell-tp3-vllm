@@ -18,6 +18,8 @@ Source: [reports/2026-08-28/glm-moe-ab.json](reports/2026-08-28/glm-moe-ab.json)
 | flashinfer_cutedsl | dead | n/a | n/a | n/a | n/a | SM100 cubin |
 | vllm_cutlass | dead | n/a | n/a | n/a | n/a | boot dead |
 
+![MoE backends A/B](reports/2026-08-28/moe-ab.png)
+
 ## Spec depth (Marlin, graphs on, bf16 KV, Triton sparse MLA)
 
 | Label | Quality | GSM8K | Decode | Wall | Keep? |

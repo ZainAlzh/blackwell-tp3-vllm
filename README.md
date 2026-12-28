@@ -75,3 +75,5 @@ tests/                    CPU-only pytest verification suite
 
 Apache-2.0 for this tree. Overlays are modified vLLM (Apache-2.0). See [NOTICE](NOTICE).
 The NVFP4 weights and any DFlash2 draft (CC BY-NC-ND) are **not** shipped.
+
+Related local-inference work: [`Cohorra/cohorra-ds41-fast`](https://github.com/Cohorra/cohorra-ds41-fast) · [`Cohorra/dgx-spark-networking`](https://github.com/Cohorra/dgx-spark-networking) · [github.com/ZainAlzh](https://github.com/ZainAlzh)
