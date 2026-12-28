@@ -1,0 +1,17 @@
+blackwell-tp3-vllm
+Copyright 2026 Zain
+
+This repository includes modified files from the vLLM project
+(https://github.com/vllm-project/vllm), licensed under Apache-2.0.
+Those files retain their original SPDX headers and carry a prominent
+modification notice per Apache-2.0 Section 4(b).
+
+The SM120 / B12X overlays integrate with FlashInfer
+(https://github.com/flashinfer-ai/flashinfer), licensed under Apache-2.0.
+
+The GLM-5.3-Flash-NVFP4 weights are not included. Obtain them from
+the LibertAIDAI release and load only from local disk on the machine
+that runs inference.
+
+incoai/GLM-5.3-Flash-DFlash2 is CC BY-NC-ND 4.0 and is not shipped
+here. The ladder records a failed TP3 bring-up only.
