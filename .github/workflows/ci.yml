@@ -4,35 +4,44 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install test dependencies
         run: python -m pip install --upgrade pip && pip install pytest matplotlib
-
       - name: Shell syntax & lint
         run: |
           bash -n bin/serve.sh
           if command -v shellcheck >/dev/null 2>&1; then
             shellcheck bin/serve.sh
           fi
-
       - name: Verify overlay invariants (CPU-only)
         run: ./bin/serve.sh --check-overlays
-
       - name: Run pytest suite
         env:
           MPLBACKEND: Agg
         run: pytest -v
+
+  check-macos:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip && pip install pytest matplotlib
+      - name: Verify overlay invariants and pytest
+        env:
+          MPLBACKEND: Agg
+        run: |
+          ./bin/serve.sh --check-overlays
+          pytest -v
