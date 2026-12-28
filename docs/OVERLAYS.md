@@ -2,6 +2,8 @@
 
 Two trees. Both are bind-mounted over the vLLM image. The 182 GiB checkpoint is never written.
 
+For a 30-second code-review index listing every modified symbol, exact line range, and upstream delta across all 14 Python overlay files (verified against disk in CI), see [PATCH_SUMMARY.md](PATCH_SUMMARY.md) and [patch-manifest.json](patch-manifest.json).
+
 ## `overlay-sm120/` (land)
 
 | File | Why |

@@ -1,0 +1,547 @@
+{
+  "schema_version": 1,
+  "base_image": "vllm/vllm-openai:glm53-flash-x86_64-cu130@sha256:2e771fa615452282cc331eb418b3ef21636fce355bea0491fca89e6d362ab703",
+  "target_model": "GLM-5.3-Flash-NVFP4",
+  "target_geometry": {
+    "tensor_parallel_size": 3,
+    "stock_num_attention_heads": 64,
+    "padded_num_attention_heads": 66,
+    "stock_moe_intermediate_size": 2048,
+    "padded_moe_intermediate_size": 2112,
+    "vocab_size": 154880,
+    "vocab_padding_lcm": 192,
+    "index_topk": 2048
+  },
+  "python_overlays": [
+    {
+      "path": "overlay-sm120/models/glm5next/nvidia/model.py",
+      "upstream_vllm_path": "vllm/models/glm5next/nvidia/model.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 1354,
+      "summary": "TP=3 head/MoE padding (64->66, 2048->2112), SM120 2048-wide topk buffer, lcm(64, TP) vocab padding, checkpoint pad-on-load helper, and inert EAGLE-3/DFlash2 aux-state capture.",
+      "patches": [
+        {
+          "symbol": "Glm5NextModel.__init__",
+          "line_start": 589,
+          "line_end": 617,
+          "anchor": "if config.num_attention_heads % tp_size != 0:",
+          "change_type": "tp3_pad",
+          "delta_summary": "Round num_attention_heads, num_key_value_heads, linear_attn_config['num_heads'], and linear_num_heads from 64 to 66, and moe_intermediate_size from 2048 to 2112 when TP=3."
+        },
+        {
+          "symbol": "Glm5NextModel.__init__",
+          "line_start": 638,
+          "line_end": 660,
+          "anchor": "buffer_width = topk_tokens",
+          "change_type": "sm120_kpool_width",
+          "delta_summary": "Keep topk_indices_buffer at topk_tokens (2048, rounded to BLOCK_N=128) instead of widening by kpool - 1 so SM120 sparse MLA width invariants hold."
+        },
+        {
+          "symbol": "Glm5NextModel.__init__",
+          "line_start": 666,
+          "line_end": 678,
+          "anchor": "vocab_pad = 64 * tp // gcd(64, tp)",
+          "change_type": "tp3_vocab_pad",
+          "delta_summary": "Pass lcm(64, tp) = 192 as padding_size to VocabParallelEmbedding so unpadded vocab 154880 divides cleanly across TP=3."
+        },
+        {
+          "symbol": "Glm5NextModel.forward",
+          "line_start": 746,
+          "line_end": 799,
+          "anchor": "# DFLASH2-AUX-CAPTURE",
+          "change_type": "inert_aux_capture",
+          "delta_summary": "Inert EAGLE-3/DFlash2 auxiliary hidden-state tap (no-op when aux_hidden_state_layers is empty on the Marlin + MTP-5 land)."
+        },
+        {
+          "symbol": "Glm5NextModel.load_weights",
+          "line_start": 805,
+          "line_end": 835,
+          "anchor": "def _pad_loaded(param, loaded_weight):",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Zero-pad 64-head / 2048-MoE checkpoint tensors (including 1D KDA A_log 64->66) to TP=3 padded dimensions while leaving vocab tensors untouched."
+        },
+        {
+          "symbol": "Glm5NextModel.load_weights",
+          "line_start": 947,
+          "line_end": 994,
+          "anchor": "weight_loader(param, _pad_loaded(param, loaded_weight), shard_id)",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Route stacked, expert, and direct parameter weight_loader calls through _pad_loaded."
+        },
+        {
+          "symbol": "Glm5NextForCausalLM.__init__",
+          "line_start": 1011,
+          "line_end": 1021,
+          "anchor": "vocab_pad = 64 * tp // gcd(64, tp)",
+          "change_type": "tp3_vocab_pad",
+          "delta_summary": "Pass lcm(64, tp) = 192 as padding_size to ParallelLMHead."
+        },
+        {
+          "symbol": "Glm5NextForCausalLM.get_mamba_state_shape_from_config",
+          "line_start": 1079,
+          "line_end": 1089,
+          "anchor": "if num_heads % tp_size != 0:",
+          "change_type": "tp3_pad",
+          "delta_summary": "Pad linear_num_heads (64->66) when computing KDA/Mamba state cache shapes so cache allocation matches TP=3 padded layers."
+        },
+        {
+          "symbol": "Glm5NextForConditionalGeneration",
+          "line_start": 1119,
+          "line_end": 1121,
+          "anchor": "Glm4vForConditionalGeneration, HasInnerState, IsHybrid, SupportsEagle3",
+          "change_type": "inert_aux_capture",
+          "delta_summary": "Inherit SupportsEagle3 on the multimodal wrapper to pair with the inert aux-capture hook on Glm5NextModel."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/models/glm5next/nvidia/mtp.py",
+      "upstream_vllm_path": "vllm/models/glm5next/nvidia/mtp.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 441,
+      "summary": "Keep MTP draft layer topk_indices_buffer aligned to 2048 (matching target model and kpool select_k - 1 trim).",
+      "patches": [
+        {
+          "symbol": "Glm5NextMultiTokenPredictorLayer.__init__",
+          "line_start": 56,
+          "line_end": 69,
+          "anchor": "buffer_width = topk_tokens",
+          "change_type": "sm120_kpool_width",
+          "delta_summary": "Size MTP topk_indices_buffer from topk_tokens (rounded to BLOCK_N=128) without adding kpool - 1, matching Glm5NextModel."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/model_executor/layers/sparse_attn_indexer_kpool.py",
+      "upstream_vllm_path": "vllm/model_executor/layers/sparse_attn_indexer_kpool.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 1081,
+      "summary": "Trim one pool slot before appending tail tokens in both prefill and decode so expanded kpool output stays within the 2048-wide topk buffer.",
+      "patches": [
+        {
+          "symbol": "sparse_attn_indexer_kpool",
+          "line_start": 579,
+          "line_end": 584,
+          "anchor": "pool_ids[:, : select_k - 1], q_seq, index_kpool",
+          "change_type": "sm120_kpool_trim",
+          "delta_summary": "Prefill path: pass select_k - 1 pools into expand_pools_and_append_tail so expanded tokens plus incomplete tail fit within 2048 slots."
+        },
+        {
+          "symbol": "sparse_attn_indexer_kpool",
+          "line_start": 873,
+          "line_end": 878,
+          "anchor": "pool_ids[:, : select_k - 1], dec_seq, index_kpool",
+          "change_type": "sm120_kpool_trim",
+          "delta_summary": "Decode path: pass select_k - 1 pools into expand_pools_and_append_tail to keep decode topk output within 2048 slots."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/v1/attention/backends/mla/triton_mla_sparse.py",
+      "upstream_vllm_path": "vllm/v1/attention/backends/mla/triton_mla_sparse.py",
+      "kind": "added",
+      "role": "land",
+      "total_lines": 151,
+      "summary": "New land attention backend (TRITON_MLA_SPARSE): inherits FlashMLASparseImpl plumbing and swaps the SM90/SM100-only bf16 kernel for Triton split-KV sparse MLA.",
+      "patches": [
+        {
+          "symbol": "TritonMLASparseImpl",
+          "line_start": 44,
+          "line_end": 124,
+          "anchor": "class TritonMLASparseImpl(FlashMLASparseImpl):",
+          "change_type": "new_backend",
+          "delta_summary": "Subclasses FlashMLASparseImpl, primes Triton autotune in _warmup_autotune, and routes _bf16_flash_mla_kernel to triton_mla_sparse_attention (arbitrary head count, no head padding needed)."
+        },
+        {
+          "symbol": "TritonMLASparseBackend",
+          "line_start": 127,
+          "line_end": 151,
+          "anchor": "return \"TRITON_MLA_SPARSE\"",
+          "change_type": "new_backend",
+          "delta_summary": "Exposes TRITON_MLA_SPARSE for bf16 KV cache, head sizes [512, 576] (including pure-NoPE 512), and any CUDA compute capability."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/v1/attention/ops/triton_mla_sparse_kernel.py",
+      "upstream_vllm_path": "vllm/v1/attention/ops/triton_mla_sparse_kernel.py",
+      "kind": "added",
+      "role": "land",
+      "total_lines": 562,
+      "summary": "New Triton split-KV sparse MLA attention kernels supporting both 512-dim NoPE (GLM-5.3-Flash) and 576-dim RoPE layouts across arbitrary head counts on SM120.",
+      "patches": [
+        {
+          "symbol": "_sparse_mla_compute_tile",
+          "line_start": 50,
+          "line_end": 161,
+          "anchor": "if BLOCK_DPE > 0:",
+          "change_type": "new_kernel",
+          "delta_summary": "Shared stage-1 online-softmax tile loop with compile-time BLOCK_DPE pruning for NoPE MLA and finite sentinel masking for empty tiles."
+        },
+        {
+          "symbol": "_sparse_mla_kernel_final",
+          "line_start": 166,
+          "line_end": 234,
+          "anchor": "def _sparse_mla_kernel_final(",
+          "change_type": "new_kernel",
+          "delta_summary": "Single-pass autotuned Triton sparse MLA kernel for prefill and high-occupancy batches."
+        },
+        {
+          "symbol": "_sparse_mla_kernel_split",
+          "line_start": 242,
+          "line_end": 333,
+          "anchor": "def _sparse_mla_kernel_split(",
+          "change_type": "new_kernel",
+          "delta_summary": "Split-KV stage-1 kernel writing partial outputs and log-sum-exp accumulators for low-batch decode."
+        },
+        {
+          "symbol": "_sparse_mla_merge_kernel",
+          "line_start": 337,
+          "line_end": 408,
+          "anchor": "def _sparse_mla_merge_kernel(",
+          "change_type": "new_kernel",
+          "delta_summary": "Stage-2 split-KV reduction kernel tiled across heads and DV chunks."
+        },
+        {
+          "symbol": "triton_mla_sparse_attention",
+          "line_start": 431,
+          "line_end": 562,
+          "anchor": "def triton_mla_sparse_attention(",
+          "change_type": "new_kernel",
+          "delta_summary": "Public dispatch entrypoint selecting split count via _choose_num_kv_splits and launching final or split+merge kernels."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/v1/attention/backends/registry.py",
+      "upstream_vllm_path": "vllm/v1/attention/backends/registry.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 302,
+      "summary": "Register FLASHINFER_MLA_SPARSE_SM120 and TRITON_MLA_SPARSE in AttentionBackendEnum.",
+      "patches": [
+        {
+          "symbol": "AttentionBackendEnum",
+          "line_start": 77,
+          "line_end": 80,
+          "anchor": "FLASHINFER_MLA_SPARSE_SM120 = (",
+          "change_type": "backend_registry",
+          "delta_summary": "Register FLASHINFER_MLA_SPARSE_SM120 enum entry pointing to FlashInferMLASparseSM120Backend."
+        },
+        {
+          "symbol": "AttentionBackendEnum",
+          "line_start": 86,
+          "line_end": 88,
+          "anchor": "TRITON_MLA_SPARSE = (",
+          "change_type": "backend_registry",
+          "delta_summary": "Register TRITON_MLA_SPARSE enum entry so --attention-backend TRITON_MLA_SPARSE resolves cleanly."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/platforms/cuda.py",
+      "upstream_vllm_path": "vllm/platforms/cuda.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 1076,
+      "summary": "Wire SM120 (compute capability major 12) MLA backend priorities and constrain kpool indexer block alignment to 64-token pages on SM120.",
+      "patches": [
+        {
+          "symbol": "_get_backend_priorities",
+          "line_start": 131,
+          "line_end": 136,
+          "anchor": "elif device_capability.major == 12:",
+          "change_type": "sm120_platform",
+          "delta_summary": "Add major == 12 MLA priority list: FLASHINFER_MLA_SPARSE_SM120, TRITON_MLA_SPARSE, TRITON_MLA."
+        },
+        {
+          "symbol": "CudaPlatformBase._get_indexer_block_alignment",
+          "line_start": 446,
+          "line_end": 450,
+          "anchor": "if capability is not None and capability.major == 12:",
+          "change_type": "sm120_platform",
+          "delta_summary": "Restrict kpool paged-MQA page sizes to 64 on SM120 so auto-aligned block size matches SM120 kernel constraints."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/v1/attention/backends/mla/flashinfer_mla_sparse.py",
+      "upstream_vllm_path": "vllm/v1/attention/backends/mla/flashinfer_mla_sparse.py",
+      "kind": "modified",
+      "role": "sm120_fallback",
+      "total_lines": 542,
+      "summary": "Companion FlashInfer sparse MLA backend registration for SM120 (fp8_ds_mla 656-byte packed KV layout, int8 workspace buffer, and non-power-of-two head reorder fallback).",
+      "patches": [
+        {
+          "symbol": "FlashInferMLASparseTRTLLMBackend.supports_compute_capability",
+          "line_start": 92,
+          "line_end": 93,
+          "anchor": "return capability.major in (10, 12)",
+          "change_type": "sm120_backend",
+          "delta_summary": "Allow major == 12 capability check on the TRTLLM backend base."
+        },
+        {
+          "symbol": "FlashInferMLASparseSM120Backend",
+          "line_start": 157,
+          "line_end": 250,
+          "anchor": "class FlashInferMLASparseSM120Backend(_FlashInferMLASparseBackendBase):",
+          "change_type": "sm120_backend",
+          "delta_summary": "Define SM120 backend class validating index_topk=2048 and returning the packed fp8_ds_mla (num_blocks, block_size, 656) KV shape."
+        },
+        {
+          "symbol": "FlashInferMLASparseMetadataBuilder.__init__",
+          "line_start": 295,
+          "line_end": 302,
+          "anchor": "threshold = {8: 128, 16: 128, 32: 128, 64: 256, 128: 1024}.get(",
+          "change_type": "tp3_head_fallback",
+          "delta_summary": "Default reorder-batch threshold to 1024 when num_q_heads is non-power-of-two (such as 22 heads/rank under TP=3)."
+        },
+        {
+          "symbol": "_get_workspace_buffer",
+          "line_start": 316,
+          "line_end": 326,
+          "anchor": "dtype=torch.int8,",
+          "change_type": "sm120_backend",
+          "delta_summary": "Allocate int8 workspace required by FlashInfer CuteDSL SM120 MLA-decode tactic while staying compatible with trtllm-gen uint8 views."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/v1/attention/backends/mla/flashinfer_mla_sparse_sm120.py",
+      "upstream_vllm_path": "vllm/v1/attention/backends/mla/flashinfer_mla_sparse_sm120.py",
+      "kind": "modified",
+      "role": "sm120_fallback",
+      "total_lines": 216,
+      "summary": "SM120 FlashInfer sparse MLA implementation adding NoPE 64-dim zero rope padding and boundary head padding (22->32) for TP=3.",
+      "patches": [
+        {
+          "symbol": "FlashInferMLASparseSM120Impl",
+          "line_start": 33,
+          "line_end": 37,
+          "anchor": "supports_dense_mha_prefill = False",
+          "change_type": "sm120_nope",
+          "delta_summary": "Disable dense MHA prefill fallback so NoPE prefill stays on the sparse SM120 path."
+        },
+        {
+          "symbol": "FlashInferMLASparseSM120Impl.__init__",
+          "line_start": 76,
+          "line_end": 86,
+          "anchor": "self.rope_pad = 64",
+          "change_type": "sm120_nope",
+          "delta_summary": "Detect NoPE MLA (qk_rope_head_dim == 0, kv_lora_rank == 512) and pad rope width by 64 into the 576-wide kernel geometry."
+        },
+        {
+          "symbol": "FlashInferMLASparseSM120Impl.forward_mqa",
+          "line_start": 125,
+          "line_end": 146,
+          "anchor": "_LEGAL_SM120_HEADS = (8, 16, 32, 64, 128)",
+          "change_type": "tp3_head_pad",
+          "delta_summary": "Zero-pad Q along rope dim (rope_pad=64) and pad 22 TP=3 local heads up to 32 at the kernel boundary, then slice output back to self.num_heads."
+        },
+        {
+          "symbol": "FlashInferMLASparseSM120Impl.do_kv_cache_update",
+          "line_start": 203,
+          "line_end": 216,
+          "anchor": "k_pe = k_pe.new_zeros((k_pe.shape[0], 1, self.rope_pad))",
+          "change_type": "sm120_nope",
+          "delta_summary": "Synthesize zero k_pe tensor of width rope_pad=64 during KV cache writes for NoPE layers."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/model_executor/layers/fused_moe/experts/flashinfer_b12x_moe.py",
+      "upstream_vllm_path": "vllm/model_executor/layers/fused_moe/experts/flashinfer_b12x_moe.py",
+      "kind": "modified",
+      "role": "optional_b12x",
+      "total_lines": 343,
+      "summary": "Wire GLM SwiGLU clamp onto FlashInfer B12X OAI activation path and share one B12xMoEWrapper across MoE layers to prevent SM120 workspace OOM (kept mounted; land MoE is Marlin).",
+      "patches": [
+        {
+          "symbol": "FlashInferB12xExperts.__init__",
+          "line_start": 92,
+          "line_end": 100,
+          "anchor": "self._activation_str = \"swigluoai_uninterleave\"",
+          "change_type": "b12x_swiglu_clamp",
+          "delta_summary": "Capture moe_config.swiglu_limit/alpha/beta and switch activation to swigluoai_uninterleave when swiglu_limit is set."
+        },
+        {
+          "symbol": "FlashInferB12xExperts._ensure_wrapper",
+          "line_start": 247,
+          "line_end": 290,
+          "anchor": "swiglu_limit=self.swiglu_limit,",
+          "change_type": "b12x_wrapper_cache",
+          "delta_summary": "Cache B12xMoEWrapper in class-level _WRAPPER_CACHE keyed by shape and clamp parameters, passing swiglu_alpha/beta/limit to B12xMoEWrapper."
+        }
+      ]
+    },
+    {
+      "path": "overlay-sm120/model_executor/layers/fused_moe/oracle/nvfp4.py",
+      "upstream_vllm_path": "vllm/model_executor/layers/fused_moe/oracle/nvfp4.py",
+      "kind": "modified",
+      "role": "optional_b12x",
+      "total_lines": 595,
+      "summary": "Allow FLASHINFER_B12X when a model sets swiglu_limit (kept mounted; land MoE is Marlin).",
+      "patches": [
+        {
+          "symbol": "select_nvfp4_moe_backend",
+          "line_start": 192,
+          "line_end": 201,
+          "anchor": "NvFp4MoeBackend.FLASHINFER_B12X,",
+          "change_type": "b12x_clamp_allowlist",
+          "delta_summary": "Add NvFp4MoeBackend.FLASHINFER_B12X to NVFP4_BACKENDS_WITH_CLAMP so explicit --moe-backend flashinfer_b12x is accepted for clamped models."
+        },
+        {
+          "symbol": "select_nvfp4_moe_backend",
+          "line_start": 261,
+          "line_end": 272,
+          "anchor": "'flashinfer_b12x', 'cutlass', 'marlin', or 'humming' instead.",
+          "change_type": "b12x_clamp_allowlist",
+          "delta_summary": "Update unsupported-clamp error message to include flashinfer_b12x."
+        }
+      ]
+    },
+    {
+      "path": "overlay-tp3/model_executor/layers/vocab_parallel_embedding.py",
+      "upstream_vllm_path": "vllm/model_executor/layers/vocab_parallel_embedding.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 590,
+      "summary": "Bump VocabParallelEmbedding padding_size to lcm(padding_size, tp_size) so unpadded vocab 154880 divides evenly across TP=3 in both main model and MTP draft.",
+      "patches": [
+        {
+          "symbol": "VocabParallelEmbedding.__init__",
+          "line_start": 266,
+          "line_end": 274,
+          "anchor": "if self.tp_size > 1 and self.padding_size % self.tp_size != 0:",
+          "change_type": "tp3_vocab_pad",
+          "delta_summary": "Replace default pad_to=64 with lcm(padding_size, tp_size) = 192 when TP does not divide padding_size."
+        }
+      ]
+    },
+    {
+      "path": "overlay-tp3/model_executor/model_loader/weight_utils.py",
+      "upstream_vllm_path": "vllm/model_executor/model_loader/weight_utils.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 1595,
+      "summary": "Zero-pad checkpoint weights before narrow() in row_parallel_weight_loader and sharded_weight_loader when TP=3 padding extends shard_end past disk size.",
+      "patches": [
+        {
+          "symbol": "row_parallel_weight_loader",
+          "line_start": 1252,
+          "line_end": 1261,
+          "anchor": "loaded_weight = torch.nn.functional.pad(loaded_weight, tuple(pads))",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Zero-pad loaded_weight along shard_dim when cur < start_idx + shard_size before slicing."
+        },
+        {
+          "symbol": "sharded_weight_loader",
+          "line_start": 1275,
+          "line_end": 1284,
+          "anchor": "loaded_weight = torch.nn.functional.pad(loaded_weight, tuple(pads))",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Zero-pad loaded_weight along shard_axis when cur < start_idx + shard_size before slicing."
+        }
+      ]
+    },
+    {
+      "path": "overlay-tp3/model_executor/parameter.py",
+      "upstream_vllm_path": "vllm/model_executor/parameter.py",
+      "kind": "modified",
+      "role": "land",
+      "total_lines": 639,
+      "summary": "Add _pad_then_narrow helper and route column, merged-column, QKV, and row parameter loaders through it so rank-2 TP=3 padded shards (e.g. 1408..2112 over 2048 disk width) load cleanly.",
+      "patches": [
+        {
+          "symbol": "_pad_then_narrow",
+          "line_start": 33,
+          "line_end": 50,
+          "anchor": "def _pad_then_narrow(",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "New helper that zero-pads a checkpoint tensor along dim when start + length exceeds tensor.size(dim), then narrows."
+        },
+        {
+          "symbol": "_ColumnvLLMParameter.load_column_parallel_weight",
+          "line_start": 169,
+          "line_end": 175,
+          "anchor": "loaded_weight = _pad_then_narrow(",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Use _pad_then_narrow when loading column-parallel shards."
+        },
+        {
+          "symbol": "_ColumnvLLMParameter.load_merged_column_weight",
+          "line_start": 191,
+          "line_end": 197,
+          "anchor": "loaded_weight = _pad_then_narrow(",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Use _pad_then_narrow when loading merged column-parallel shards."
+        },
+        {
+          "symbol": "_ColumnvLLMParameter.load_qkv_weight",
+          "line_start": 215,
+          "line_end": 222,
+          "anchor": "loaded_weight = _pad_then_narrow(",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Use _pad_then_narrow when loading QKV shards."
+        },
+        {
+          "symbol": "RowvLLMParameter.load_row_parallel_weight",
+          "line_start": 241,
+          "line_end": 251,
+          "anchor": "loaded_weight = _pad_then_narrow(",
+          "change_type": "tp3_weight_load",
+          "delta_summary": "Use _pad_then_narrow when loading row-parallel shards (fixes rank-2 MoE down_proj needing 1408..2112 over 2048 on disk)."
+        }
+      ]
+    }
+  ],
+  "config_overlays": [
+    {
+      "path": "overlay-tp3/config.padded.json",
+      "mount_target": "/model/config.json",
+      "total_lines": 361,
+      "summary": "Read-only bind-mounted config overriding 64 heads -> 66 and 2048 MoE intermediate -> 2112 while keeping vocab_size=154880 untouched.",
+      "overrides": [
+        {
+          "json_path": "text_config.linear_attn_config.num_heads",
+          "stock_value": 64,
+          "padded_value": 66,
+          "line": 127
+        },
+        {
+          "json_path": "text_config.moe_intermediate_size",
+          "stock_value": 2048,
+          "padded_value": 2112,
+          "line": 232
+        },
+        {
+          "json_path": "text_config.num_attention_heads",
+          "stock_value": 64,
+          "padded_value": 66,
+          "line": 238
+        },
+        {
+          "json_path": "text_config.num_key_value_heads",
+          "stock_value": 64,
+          "padded_value": 66,
+          "line": 241
+        },
+        {
+          "json_path": "text_config.vocab_size",
+          "stock_value": 154880,
+          "padded_value": 154880,
+          "line": 259
+        },
+        {
+          "json_path": "text_config.linear_num_heads",
+          "stock_value": 64,
+          "padded_value": 66,
+          "line": 260
+        }
+      ]
+    }
+  ]
+}

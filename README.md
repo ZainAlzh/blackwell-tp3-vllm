@@ -23,15 +23,17 @@ This repo ships the sanitized launcher, the SM120 and TP=3 vLLM overlays that ma
 | Parsers | `glm45` reasoning · `glm47` tools |
 | Thinking | default on · `reasoning_effort=high` (GLM template: only `low` / `high`; anything else becomes `max`) |
 
-Quality gate on every kept trial: `glm45` reasoning split, `get_weather` tool call, and GSM8K 5/5.
+Quality gate on every kept trial: `glm45` reasoning split, `get_weather` tool call, and GSM8K 5/5 (a fast regression smoke gate, not a full benchmark).
 
-**Do not claim first.** **Do not claim we beat 4x GB300 DFlash2 (355 tok/s, different stack and prompt).** MTP-5 on this box sits in the same band as Inco's 4x GB300 MTP-7 (283) and well above published DGX Spark and 8x MI355X concurrency-1 interactivity.
+**Measurement caveat:** The **342.5 tok/s** single-stream rate is on the deterministic 128-token counting probe with MTP-5, where predictable token sequences inflate speculative acceptance length to ~3.93 (59% draft accept). Non-counting 512-token NVFP4 decode rates were not retained before the 3x RTX PRO 6000 hardware was retired. Use `probes/bench.py --suite full` on live hardware to measure non-counting code generation, multi-step math reasoning, structured JSON, and long-context workloads alongside the original counting smoke probe.
+
+**Do not claim first.** **Do not claim we beat 4x GB300 DFlash2 (355 tok/s, different stack and prompt).** MTP-5 on this box sits in the same band as Inco's 4x GB300 MTP-7 (283) on a different prompt regime and well above published DGX Spark and 8x MI355X concurrency-1 interactivity.
 
 ![MTP A/B](reports/2026-08-28/mtp-ab.png)
 
 ![Published compare](reports/2026-08-28/compare.png)
 
-Full write-up: [docs/SPEED.md](docs/SPEED.md) · [docs/QUALITY.md](docs/QUALITY.md) · [docs/HARDWARE.md](docs/HARDWARE.md) · [docs/OVERLAYS.md](docs/OVERLAYS.md) · [LADDER.md](LADDER.md).
+Full write-up: [docs/PATCH_SUMMARY.md](docs/PATCH_SUMMARY.md) · [docs/SPEED.md](docs/SPEED.md) · [docs/QUALITY.md](docs/QUALITY.md) · [docs/HARDWARE.md](docs/HARDWARE.md) · [docs/OVERLAYS.md](docs/OVERLAYS.md) · [LADDER.md](LADDER.md).
 
 ## Reproduce
 
@@ -42,9 +44,10 @@ Full write-up: [docs/SPEED.md](docs/SPEED.md) · [docs/QUALITY.md](docs/QUALITY.
    ./bin/serve.sh --check
    ./bin/serve.sh
    ```
-4. Probe quality and single-stream decode speed (prints JSON to stdout; pass `--out <path>` to append to a report file):
+4. Probe quality and single-stream decode speed (prints JSON to stdout; pass `--out <path>` to append to a report file; pass `--suite full` to also run non-counting code, reasoning, structured JSON, and long-context workloads):
    ```sh
    BASE_URL=http://127.0.0.1:8001/v1 python3 probes/bench.py
+   BASE_URL=http://127.0.0.1:8001/v1 python3 probes/bench.py --suite full
    ```
 
 Defaults match the land. Failed backends stay in `LADDER.md`, not in the launcher.

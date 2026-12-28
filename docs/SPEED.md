@@ -6,6 +6,8 @@
 
 Method: OpenAI-compatible stream, 128 `completion_tokens` on a "count 1 to 80" prompt, thinking **off in that request**. Decode = `(completion_tokens - 1) / (elapsed - ttft)` (inter-token decode rate after the first token arrives).
 
+> **Methodology caveat (read before comparing):** The **342.5 tok/s** single-stream rate was measured on the deterministic counting smoke probe (`"Count from 1 to 80..."`) with MTP-5 enabled. Highly predictable integer sequences inflate speculative draft acceptance (mean accepted length ~3.93, 59% draft accept), so real-world prose, code, and reasoning workloads will decode slower than 342.5 tok/s depending on prompt entropy. Likewise, the 5-problem GSM8K check is a fast regression smoke gate (designed to catch broken kernels like `flashinfer_cutlass` scoring 0/5), not a full benchmark evaluation. Non-counting 512-token NVFP4 decode rates were not retained before the 3x RTX PRO 6000 host was retired; `probes/bench.py --suite full` now ships non-counting code generation, multi-step math reasoning, structured JSON, and long-context workloads so anyone reproducing this stack on Blackwell hardware can capture realistic rates alongside the original smoke probe.
+
 Published land is the **clean A/B** (`marlin_mtp5` in [glm-moe-ab.json](../reports/2026-08-28/glm-moe-ab.json)). After a later DFlash2 bounce-and-restore, leftover binds measured **312-327**. Treat 342.5 as the land; re-freeze with a clean launcher if you need a live screenshot.
 
 MTP-5 acceptance on this box: mean accepted length **3.93**, draft accept **59%**, last slot ~**26%**. MTP-6 tied at 343.0 tok/s with last-slot ~14% (not worth the extra draft).
